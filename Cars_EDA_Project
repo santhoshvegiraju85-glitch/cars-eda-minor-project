@@ -1,0 +1,419 @@
+"""
+Exploratory Data Analysis on an Automobile Dataset
+Student: Replace with your name
+Batch: Replace with your batch
+
+Run:
+    pip install pandas numpy matplotlib seaborn reportlab
+    python Cars_EDA_Project.py
+
+This file contains my Python work for the Cars Exploratory Data Analysis project.
+It downloads the UCI Automobile dataset, checks and cleans the data, creates six charts,
+and prepares a PDF report using the results calculated from the dataset.
+The project focuses on data analysis; it does not build a machine-learning model.
+"""
+
+from pathlib import Path
+from urllib.request import urlopen
+from io import BytesIO
+import warnings
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    SimpleDocTemplate, Paragraph, Spacer, Image, Table, TableStyle,
+    PageBreak, KeepTogether
+)
+
+warnings.filterwarnings("ignore")
+sns.set_theme(style="whitegrid")
+
+# -------------------- 1. Project settings --------------------
+STUDENT_NAME = "YOUR NAME"
+BATCH = "YOUR BATCH"
+OUTPUT_DIR = Path("Cars_EDA_Output")
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+DATA_URL = (
+    "https://archive.ics.uci.edu/ml/machine-learning-databases/"
+    "autos/imports-85.data"
+)
+
+COLUMNS = [
+    "symboling", "normalized_losses", "make", "fuel_type", "aspiration",
+    "num_of_doors", "body_style", "drive_wheels", "engine_location",
+    "wheel_base", "length", "width", "height", "curb_weight",
+    "engine_type", "num_of_cylinders", "engine_size", "fuel_system",
+    "bore", "stroke", "compression_ratio", "horsepower", "peak_rpm",
+    "city_mpg", "highway_mpg", "price"
+]
+
+NUMERIC_COLUMNS = [
+    "symboling", "normalized_losses", "wheel_base", "length", "width",
+    "height", "curb_weight", "engine_size", "bore", "stroke",
+    "compression_ratio", "horsepower", "peak_rpm", "city_mpg",
+    "highway_mpg", "price"
+]
+
+# -------------------- 2. Load dataset --------------------
+def load_dataset():
+    print("Downloading the UCI Automobile dataset...")
+    response = urlopen(DATA_URL, timeout=30)
+    raw = response.read()
+    df = pd.read_csv(
+        BytesIO(raw),
+        header=None,
+        names=COLUMNS,
+        na_values="?",
+        skipinitialspace=True
+    )
+    return df
+
+# -------------------- 3. Inspect and clean data --------------------
+df_raw = load_dataset()
+original_rows, original_cols = df_raw.shape
+
+print("\n--- Original dataset ---")
+print("Shape:", df_raw.shape)
+print("Columns:", list(df_raw.columns))
+print(df_raw.head())
+print("\nData types:\n", df_raw.dtypes)
+print("\nMissing values:\n", df_raw.isna().sum())
+print("\nDuplicate rows:", int(df_raw.duplicated().sum()))
+
+df = df_raw.copy()
+
+# Convert numeric columns to numeric values; invalid values become NaN.
+for col in NUMERIC_COLUMNS:
+    df[col] = pd.to_numeric(df[col], errors="coerce")
+
+# Standardise categorical labels.
+categorical_columns = df.select_dtypes(include=["object", "string"]).columns.tolist()
+for col in categorical_columns:
+    df[col] = df[col].astype("string").str.strip().str.lower()
+
+# Remove exact duplicate rows.
+duplicate_count = int(df.duplicated().sum())
+df = df.drop_duplicates()
+
+# Price is the main variable. Rows without a known price are not useful
+# for price-related analysis, so remove them.
+missing_price_count = int(df["price"].isna().sum())
+df = df.dropna(subset=["price"])
+
+# Fill remaining numeric missing values with each column's median.
+# This preserves rows while avoiding arbitrary zero values.
+numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
+missing_before_imputation = df[numeric_cols].isna().sum()
+for col in numeric_cols:
+    if df[col].isna().any():
+        df[col] = df[col].fillna(df[col].median())
+
+# Fill categorical missing values with an explicit label.
+categorical_cols = df.select_dtypes(include=["object", "string"]).columns.tolist()
+for col in categorical_cols:
+    df[col] = df[col].fillna("unknown")
+
+clean_rows, clean_cols = df.shape
+
+print("\n--- Cleaned dataset ---")
+print("Shape:", df.shape)
+print("Removed duplicate rows:", duplicate_count)
+print("Removed rows with missing price:", missing_price_count)
+print("Remaining missing values:", int(df.isna().sum().sum()))
+
+# -------------------- 4. Descriptive statistics --------------------
+numeric_summary = df[numeric_cols].describe().round(2)
+categorical_summary = df[categorical_cols].describe().T
+
+# -------------------- 5. Visual EDA: six charts --------------------
+chart_paths = []
+
+def save_chart(fig, filename):
+    path = OUTPUT_DIR / filename
+    fig.tight_layout()
+    fig.savefig(path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    chart_paths.append(path)
+    return path
+
+# Chart 1: Price distribution (histogram)
+fig, ax = plt.subplots(figsize=(8, 4.5))
+sns.histplot(df["price"], bins=25, kde=True, ax=ax)
+ax.set_title("Distribution of Automobile Prices")
+ax.set_xlabel("Price (dataset units)")
+ax.set_ylabel("Number of cars")
+save_chart(fig, "01_price_distribution.png")
+
+# Chart 2: Most common manufacturers (bar chart)
+fig, ax = plt.subplots(figsize=(9, 5))
+make_counts = df["make"].value_counts().head(12).sort_values()
+make_counts.plot(kind="barh", ax=ax)
+ax.set_title("Most Common Car Manufacturers (Top 12)")
+ax.set_xlabel("Number of records")
+ax.set_ylabel("Manufacturer")
+save_chart(fig, "02_manufacturer_counts.png")
+
+# Chart 3: Price by body style (box plot)
+fig, ax = plt.subplots(figsize=(9, 5))
+order = df.groupby("body_style")["price"].median().sort_values().index
+sns.boxplot(data=df, x="body_style", y="price", order=order, ax=ax)
+ax.set_title("Price Distribution by Body Style")
+ax.set_xlabel("Body style")
+ax.set_ylabel("Price (dataset units)")
+ax.tick_params(axis="x", rotation=20)
+save_chart(fig, "03_price_by_body_style.png")
+
+# Chart 4: Engine size and price (scatter plot)
+fig, ax = plt.subplots(figsize=(8, 5))
+sns.scatterplot(data=df, x="engine_size", y="price", hue="fuel_type",
+                alpha=0.8, ax=ax)
+ax.set_title("Engine Size vs Automobile Price")
+ax.set_xlabel("Engine size")
+ax.set_ylabel("Price (dataset units)")
+save_chart(fig, "04_engine_size_vs_price.png")
+
+# Chart 5: Fuel type distribution (count plot)
+fig, ax = plt.subplots(figsize=(7, 4.5))
+sns.countplot(data=df, x="fuel_type", order=df["fuel_type"].value_counts().index, ax=ax)
+ax.set_title("Number of Cars by Fuel Type")
+ax.set_xlabel("Fuel type")
+ax.set_ylabel("Number of cars")
+save_chart(fig, "05_fuel_type_counts.png")
+
+# Chart 6: Correlation heatmap
+corr_cols = [c for c in [
+    "price", "engine_size", "horsepower", "curb_weight",
+    "city_mpg", "highway_mpg", "wheel_base"
+] if c in df.columns]
+fig, ax = plt.subplots(figsize=(8, 6))
+sns.heatmap(df[corr_cols].corr(), annot=True, cmap="coolwarm",
+            fmt=".2f", center=0, ax=ax)
+ax.set_title("Correlation Between Selected Numerical Features")
+save_chart(fig, "06_correlation_heatmap.png")
+
+# -------------------- 6. Calculate evidence-based insights --------------------
+def corr_value(a, b):
+    pair = df[[a, b]].corr().iloc[0, 1]
+    return float(pair) if pd.notna(pair) else 0.0
+
+top_make = df["make"].value_counts().idxmax()
+top_make_n = int(df["make"].value_counts().max())
+top_fuel = df["fuel_type"].value_counts().idxmax()
+top_fuel_n = int(df["fuel_type"].value_counts().max())
+median_price = float(df["price"].median())
+mean_price = float(df["price"].mean())
+price_engine_corr = corr_value("engine_size", "price")
+price_hp_corr = corr_value("horsepower", "price")
+price_weight_corr = corr_value("curb_weight", "price")
+city_highway_corr = corr_value("city_mpg", "highway_mpg")
+
+body_medians = df.groupby("body_style")["price"].median().sort_values(ascending=False)
+highest_body = body_medians.index[0]
+lowest_body = body_medians.index[-1]
+
+insights = [
+    f"The most frequently represented manufacturer is {top_make}, "
+    f"with {top_make_n} records in the cleaned dataset.",
+    f"The most common fuel category is {top_fuel}, appearing in "
+    f"{top_fuel_n} records.",
+    f"The median automobile price is {median_price:,.2f} dataset units; "
+    f"the mean is {mean_price:,.2f}.",
+    f"The correlation between engine size and price is {price_engine_corr:.2f}. "
+    "This describes association, not proof of causation.",
+    f"The correlation between horsepower and price is {price_hp_corr:.2f}. "
+    "This describes association, not proof of causation.",
+    f"The body style with the highest median price is {highest_body}; "
+    f"the lowest is {lowest_body}.",
+    f"The correlation between city and highway fuel economy values is "
+    f"{city_highway_corr:.2f}."
+]
+
+chart_observations = [
+    "The histogram shows how prices are spread and whether a small number of cars have unusually high prices.",
+    f"{top_make} is the most frequent manufacturer in this dataset.",
+    f"Median prices differ across body styles; {highest_body} has the highest median in this sample.",
+    f"Engine size and price have a correlation of {price_engine_corr:.2f} in this dataset.",
+    f"{top_fuel} is the most frequently recorded fuel type.",
+    "The heatmap summarises pairwise linear correlations among selected numerical variables."
+]
+
+# -------------------- 7. Generate PDF report --------------------
+styles = getSampleStyleSheet()
+styles.add(ParagraphStyle(
+    name="CoverTitle", parent=styles["Title"], alignment=TA_CENTER,
+    fontSize=22, leading=28, textColor=colors.HexColor("#17365D"),
+    spaceAfter=14
+))
+styles.add(ParagraphStyle(
+    name="SectionHeading", parent=styles["Heading2"],
+    textColor=colors.HexColor("#17365D"), spaceBefore=10, spaceAfter=6
+))
+styles.add(ParagraphStyle(
+    name="SmallNote", parent=styles["BodyText"], fontSize=8, leading=11
+))
+
+report_path = OUTPUT_DIR / "Cars_EDA_Project_Report.pdf"
+doc = SimpleDocTemplate(
+    str(report_path), pagesize=A4,
+    rightMargin=17*mm, leftMargin=17*mm,
+    topMargin=16*mm, bottomMargin=16*mm
+)
+story = []
+
+story += [
+    Spacer(1, 28*mm),
+    Paragraph("EXPLORATORY DATA ANALYSIS", styles["CoverTitle"]),
+    Paragraph("ON AN AUTOMOBILE DATASET", styles["CoverTitle"]),
+    Spacer(1, 10*mm),
+    Paragraph(f"<b>Student Name:</b> {STUDENT_NAME}", styles["BodyText"]),
+    Paragraph(f"<b>Batch:</b> {BATCH}", styles["BodyText"]),
+    Paragraph("<b>Project:</b> Minor Project 1", styles["BodyText"]),
+    Paragraph("<b>Dataset:</b> UCI Automobile (imports-85)", styles["BodyText"]),
+    Spacer(1, 20*mm),
+    Paragraph(
+        "In this project, I explored a cars dataset to understand what information it contains. "
+        "I checked the data, fixed common data-quality issues, made charts, and wrote down "
+        "the main patterns I found. I focused on understanding the data rather than building "
+        "a machine-learning model.",
+        styles["BodyText"]
+    ),
+    PageBreak()
+]
+
+story += [
+    Paragraph("1. Objective", styles["SectionHeading"]),
+    Paragraph(
+        "The main aim of this project is to learn about the cars in the dataset. "
+        "I first looked at the rows, columns and data types. Then I cleaned the data, "
+        "calculated basic statistics and made charts. I mainly looked at car prices, "
+        "manufacturers, fuel types, body styles, engine size, horsepower and mileage.",
+        styles["BodyText"]
+    ),
+    Paragraph("2. Dataset Overview", styles["SectionHeading"]),
+    Paragraph(
+        f"The original dataset contains <b>{original_rows}</b> rows and "
+        f"<b>{original_cols}</b> columns. After cleaning, it contains "
+        f"<b>{clean_rows}</b> rows and <b>{clean_cols}</b> columns.",
+        styles["BodyText"]
+    ),
+    Paragraph(
+        "The file contains details such as the car maker, fuel type, body style, drive wheels, "
+        "engine size, horsepower, city and highway fuel economy, and price. I used the "
+        "Automobile dataset shared by the UCI Machine Learning Repository.",
+        styles["BodyText"]
+    ),
+    Paragraph("3. Data Quality and Cleaning", styles["SectionHeading"]),
+    Paragraph(
+        f"Exact duplicate rows found: {duplicate_count}. Rows removed because "
+        f"price was missing: {missing_price_count}. The '?' marker was interpreted "
+        "as missing data. Numeric fields were converted to numeric types; "
+        "categorical labels were trimmed and standardised to lowercase. "
+        "Rows without a known price were excluded from price analysis. Remaining "
+        "numeric missing values were filled with their column median, and remaining "
+        "categorical missing values were labelled 'unknown'.",
+        styles["BodyText"]
+    ),
+    Paragraph("4. Descriptive Analysis", styles["SectionHeading"]),
+    Paragraph(
+        f"Mean price: {mean_price:,.2f}; median price: {median_price:,.2f}. "
+        f"Most common manufacturer: {top_make}. Most common fuel type: {top_fuel}.",
+        styles["BodyText"]
+    )
+]
+
+# Compact descriptive statistics table
+summary_rows = [["Variable", "Mean", "Median", "Minimum", "Maximum"]]
+for col in ["price", "engine_size", "horsepower", "curb_weight", "city_mpg", "highway_mpg"]:
+    if col in df.columns:
+        s = df[col].describe()
+        summary_rows.append([
+            col, f"{s['mean']:.2f}", f"{df[col].median():.2f}",
+            f"{s['min']:.2f}", f"{s['max']:.2f}"
+        ])
+tbl = Table(summary_rows, repeatRows=1, hAlign="LEFT")
+tbl.setStyle(TableStyle([
+    ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#17365D")),
+    ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+    ("GRID", (0,0), (-1,-1), 0.4, colors.grey),
+    ("FONTSIZE", (0,0), (-1,-1), 8),
+    ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#EEF3F8")]),
+    ("PADDING", (0,0), (-1,-1), 5)
+]))
+story += [Spacer(1, 5), tbl, PageBreak()]
+
+story.append(Paragraph("5. Visual Exploratory Data Analysis", styles["SectionHeading"]))
+for i, (path, observation) in enumerate(zip(chart_paths, chart_observations), start=1):
+    story.append(Paragraph(f"Chart {i}. {path.stem.replace('_', ' ').title()}", styles["Heading3"]))
+    story.append(Image(str(path), width=160*mm, height=88*mm, kind="proportional"))
+    story.append(Paragraph(f"<b>Observation:</b> {observation}", styles["BodyText"]))
+    story.append(Spacer(1, 5*mm))
+    if i in (2, 4):
+        story.append(PageBreak())
+
+story += [
+    PageBreak(),
+    Paragraph("6. Key Findings", styles["SectionHeading"])
+]
+for i, finding in enumerate(insights[:7], start=1):
+    story.append(Paragraph(f"{i}. {finding}", styles["BodyText"]))
+    story.append(Spacer(1, 4))
+
+story += [
+    Paragraph("7. Limitations", styles["SectionHeading"]),
+    Paragraph(
+        "The dataset is a historical automobile dataset and should not be treated "
+        "as a description of today's car market. Some columns contain missing values. "
+        "The dataset may not represent all manufacturers, regions or vehicle types. "
+        "Correlation indicates association and does not establish causation. "
+        "Price values are reported in the dataset's original units; they should not "
+        "be interpreted as current market prices.",
+        styles["BodyText"]
+    ),
+    Paragraph("8. Conclusion", styles["SectionHeading"]),
+    Paragraph(
+        "By doing this project, I got practice using Python to read, clean and study a dataset. "
+        "The charts helped me compare car prices, manufacturers, fuel types and engine "
+        "details. I also learned that missing values, duplicate records and unusual values "
+        "should be checked before making conclusions. This project helped me understand "
+        "the basic steps involved in Exploratory Data Analysis.",
+        styles["BodyText"]
+    ),
+    Paragraph("Dataset Source and References", styles["SectionHeading"]),
+    Paragraph(
+        f"UCI Machine Learning Repository – Automobile Dataset:<br/>"
+        f'<link href="{DATA_URL}" color="blue">{DATA_URL}</link>',
+        styles["SmallNote"]
+    ),
+    Paragraph(
+        "Libraries used: pandas, NumPy, Matplotlib, Seaborn and ReportLab.",
+        styles["SmallNote"]
+    )
+]
+
+def add_page_number(canvas, doc):
+    canvas.saveState()
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(colors.grey)
+    canvas.drawString(17*mm, 9*mm, "Minor Project 1 - Exploratory Data Analysis")
+    canvas.drawRightString(193*mm, 9*mm, f"Page {doc.page}")
+    canvas.restoreState()
+
+doc.build(story, onFirstPage=add_page_number, onLaterPages=add_page_number)
+
+print("\nProject completed successfully.")
+print("Cleaned dataset:", OUTPUT_DIR / "cleaned_automobile_data.csv")
+df.to_csv(OUTPUT_DIR / "cleaned_automobile_data.csv", index=False)
+print("Charts saved in:", OUTPUT_DIR.resolve())
+print("Final PDF report:", report_path.resolve())
+print("\nSubmit exactly these two files after checking them:")
+print("1. This Python file")
+print("2. Cars_EDA_Project_Report.pdf generated in Cars_EDA_Output")
