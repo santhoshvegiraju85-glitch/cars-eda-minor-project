@@ -1,7 +1,7 @@
 """
 Exploratory Data Analysis on an Automobile Dataset
-Student: Replace with your name
-Batch: Replace with your batch
+Student: santhosh varma
+Batch: cse(ai)
 
 Run:
     pip install pandas numpy matplotlib seaborn reportlab
